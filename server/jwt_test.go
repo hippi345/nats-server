@@ -8982,7 +8982,8 @@ func TestJWTUpdateAccountClaimsStreamAndServiceImportDeadlock(t *testing.T) {
 				aAcc.mu.Lock()
 				c := aAcc.internalClient()
 				aAcc.mu.Unlock()
-				aAcc.addClient(c)
+				_, err = aAcc.addClient(c)
+				require_NoError(t, err)
 
 				accs = append(accs, &Acc{aPub, aAC, aAcc, c})
 			}

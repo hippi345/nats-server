@@ -1717,7 +1717,8 @@ func TestLeafNodeAcceptSideClosedDuringConnectNotLeaked(t *testing.T) {
 	// Simulate that registerWithAccount() already added this client to the
 	// account (acc.addClient()) before the close was detected, as would
 	// happen on the accept side during authentication.
-	acc.addClient(c)
+	_, err := acc.addClient(c)
+	require_NoError(t, err)
 	require_Equal(t, acc.NumLeafNodes(), 1)
 
 	// Simulate the connection having been closed concurrently with the
@@ -1732,6 +1733,89 @@ func TestLeafNodeAcceptSideClosedDuringConnectNotLeaked(t *testing.T) {
 
 	require_Equal(t, s.NumLeafNodes(), 0)
 	require_Equal(t, acc.NumLeafNodes(), 0)
+}
+
+// https://github.com/nats-io/nats-server/issues/9097
+func TestLeafNodeConcurrentLoginRespectsMaxLeafNodes(t *testing.T) {
+	conf := createConfFile(t, []byte(`
+		port: -1
+		accounts {
+			HA {
+				users = [{ user: HA, password: pwd }]
+				limits: { max_leafnodes: 1 }
+			}
+		}
+		leafnodes {
+			listen: "127.0.0.1:-1"
+			compression: off
+		}
+	`))
+	s, opts := RunServerWithConfig(conf)
+	defer s.Shutdown()
+
+	acc, err := s.lookupAccount("HA")
+	require_NoError(t, err)
+
+	leafAddr := net.JoinHostPort(opts.LeafNode.Host, fmt.Sprintf("%d", opts.LeafNode.Port))
+
+	const (
+		bursts   = 100
+		numConns = 12
+	)
+
+	for burst := range bursts {
+		conns := make([]net.Conn, numConns)
+		for i := range numConns {
+			nc, err := net.DialTimeout("tcp", leafAddr, 2*time.Second)
+			require_NoError(t, err)
+			conns[i] = nc
+			br := bufio.NewReader(nc)
+			_, err = br.ReadString('\n')
+			require_NoError(t, err)
+		}
+
+		var start sync.WaitGroup
+		start.Add(1)
+		var wg sync.WaitGroup
+		wg.Add(numConns)
+		for i := range numConns {
+			go func(i int) {
+				defer wg.Done()
+				start.Wait()
+				connectOp := fmt.Sprintf(
+					"CONNECT {\"verbose\":false,\"pedantic\":false,\"user\":\"HA\",\"pass\":\"pwd\",\"name\":\"leaf-%d-%d\",\"cluster\":\"C%d\"}\r\n",
+					burst, i, i,
+				)
+				_, _ = conns[i].Write([]byte(connectOp))
+			}(i)
+		}
+		start.Done()
+		wg.Wait()
+
+		// Keep checking while concurrent authentication/registerWithAccount calls complete.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if n := acc.NumLeafNodes(); n > 1 {
+				t.Fatalf("burst %d: account has %d leafnodes, want at most 1", burst, n)
+			}
+			if n := s.NumLeafNodes(); n > 1 {
+				t.Fatalf("burst %d: server has %d leafnodes, want at most 1", burst, n)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		require_True(t, acc.NumLeafNodes() <= 1)
+		require_True(t, s.NumLeafNodes() <= 1)
+
+		for _, nc := range conns {
+			nc.Close()
+		}
+		checkFor(t, 2*time.Second, 10*time.Millisecond, func() error {
+			if acc.NumLeafNodes() != 0 {
+				return fmt.Errorf("account still has %d leafnodes", acc.NumLeafNodes())
+			}
+			return nil
+		})
+	}
 }
 
 func TestLeafNodePubAllowedPruning(t *testing.T) {
