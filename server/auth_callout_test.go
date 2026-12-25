@@ -4622,7 +4622,8 @@ func TestAuthCalloutRegisterWithAccountAfterClose(t *testing.T) {
 	require_NoError(t, err)
 	c := &client{srv: s, kind: CLIENT, acc: globalAcc}
 	c.initClient()
-	globalAcc.addClient(c)
+	_, err = globalAcc.addClient(c)
+	require_NoError(t, err)
 	c.setNoReconnect()
 	c.closeConnection(ClientClosed)
 
@@ -4680,7 +4681,8 @@ func TestAuthCalloutZombieInflatesAccountConnections(t *testing.T) {
 	for range 3 {
 		c := &client{srv: s, kind: CLIENT, acc: globalAcc}
 		c.initClient()
-		globalAcc.addClient(c)
+		_, err := globalAcc.addClient(c)
+		require_NoError(t, err)
 		c.closeConnection(ClientClosed)
 		require_Error(t, c.registerWithAccount(fooAcc), ErrConnectionClosed)
 	}

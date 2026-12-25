@@ -921,13 +921,12 @@ func (c *client) registerWithAccount(acc *Account) error {
 		if rc := c.remoteCluster(); rc != _EMPTY_ && acc.hasLeafNodeCluster(rc) {
 			return ErrLeafNodeLoop
 		}
-		if acc.MaxTotalLeafNodesReached() {
-			return ErrTooManyAccountConnections
-		}
 	}
 
 	// Add in new one.
-	if prev := acc.addClient(c); prev == 0 && srv != nil {
+	if prev, err := acc.addClient(c); err != nil {
+		return err
+	} else if prev == 0 && srv != nil {
 		srv.incActiveAccounts()
 	}
 

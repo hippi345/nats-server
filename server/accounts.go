@@ -1208,8 +1208,8 @@ func (a *Account) Interest(subject string) int {
 }
 
 // addClient keeps our accounting of local active clients or leafnodes updated.
-// Returns previous total.
-func (a *Account) addClient(c *client) int {
+// Returns previous total and an error if account limits would be exceeded.
+func (a *Account) addClient(c *client) (int, error) {
 	a.mu.Lock()
 	n := len(a.clients)
 
@@ -1218,13 +1218,15 @@ func (a *Account) addClient(c *client) int {
 	if a.clients == nil {
 		a.clients = make(map[*client]struct{})
 	}
-	a.clients[c] = struct{}{}
-
-	// If we did not add it, we are done
-	if n == len(a.clients) {
+	if _, ok := a.clients[c]; ok {
 		a.mu.Unlock()
-		return n
+		return n, nil
 	}
+	if c.kind == LEAF && a.maxTotalLeafNodesReached() {
+		a.mu.Unlock()
+		return n, ErrTooManyAccountConnections
+	}
+	a.clients[c] = struct{}{}
 	if c.kind != CLIENT && c.kind != LEAF {
 		a.sysclients++
 	} else if c.kind == LEAF {
@@ -1244,7 +1246,7 @@ func (a *Account) addClient(c *client) int {
 		c.srv.accConnsUpdate(a)
 	}
 
-	return n
+	return n, nil
 }
 
 // For registering clusters for remote leafnodes.
